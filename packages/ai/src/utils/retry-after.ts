@@ -1,5 +1,6 @@
 import { retryResetTimezoneOffsetFor } from "@oh-my-pi/pi-catalog/compat/behavior";
 import { extractRetryHint } from "@oh-my-pi/pi-utils";
+import { isConcurrencyAdmissionHeaderValue, isConcurrencyAdmissionText } from "./concurrency-admission";
 
 export type HeadersLike = Headers | Record<string, string | undefined> | undefined | null;
 
@@ -9,6 +10,7 @@ export function extractProviderRetryHint(
 	message: string | undefined,
 	baseUrl?: string,
 ): number | undefined {
+	if (isConcurrencyAdmissionText(message)) return undefined;
 	const naiveResetTimezoneOffset = provider === undefined ? undefined : retryResetTimezoneOffsetFor(provider, baseUrl);
 	return extractRetryHint(undefined, message, { naiveResetTimezoneOffset });
 }
@@ -29,6 +31,9 @@ export function appendRetryAfterHint(message: string, headers: HeadersLike): str
 	if (message.includes(RETRY_AFTER_HINT)) {
 		return message;
 	}
+	if (isConcurrencyAdmissionText(message)) {
+		return message;
+	}
 
 	const retryAfterMs = getRetryAfterMsFromHeaders(headers);
 	if (retryAfterMs === undefined) {
@@ -44,6 +49,7 @@ export function formatErrorMessageWithRetryAfter(error: unknown): string {
 
 export function getRetryAfterMsFromHeaders(headers: HeadersLike): number | undefined {
 	if (!headers) return undefined;
+	if (isConcurrencyAdmissionHeaderValue(getHeaderValue(headers, "rate_limit_type"))) return undefined;
 
 	const retryAfterMs = parseRetryAfterMsHeader(getHeaderValue(headers, "retry-after-ms"));
 	const retryAfter = parseRetryAfterHeader(getHeaderValue(headers, "retry-after"));

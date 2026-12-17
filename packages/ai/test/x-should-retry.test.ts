@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import * as AIError from "../src/error";
 import { OpenAIHttpError, postOpenAIStream } from "../src/utils/openai-http";
+import { formatErrorMessageWithRetryAfter, getRetryAfterMsFromHeaders } from "../src/utils/retry-after";
 import { mockFetch } from "./helpers/fetch-mock";
 
 async function post(respond: (attempt: number) => Response) {
@@ -67,6 +68,43 @@ test.each(["header", "body"] as const)("surfaces a %s-marked concurrency 429 imm
 	expect(attempts).toBe(1);
 	expect(error).toBeInstanceOf(OpenAIHttpError);
 	expect(error).toHaveProperty("status", 429);
+});
+
+test("surfaces a prose-only LiteLLM concurrency 429 immediately without transport sleep", async () => {
+	const { attempts, error } = await post(() =>
+		Response.json(
+			{
+				error: {
+					message:
+						"Rate limit exceeded for api_key: abc. Limit type: max_parallel_requests. Current limit: 4, Remaining: 0. Limit resets at: 2026-12-17 06:40:00 UTC",
+					type: "throttling_error",
+					code: "429",
+				},
+			},
+			{ status: 429, headers: { "retry-after-ms": "5" } },
+		),
+	);
+	expect(attempts).toBe(1);
+	expect(error).toBeInstanceOf(OpenAIHttpError);
+	expect(error).toHaveProperty("status", 429);
+	expect(formatErrorMessageWithRetryAfter(error)).not.toContain("retry-after-ms=");
+});
+
+test("carries a header-only concurrency admission marker into the error text without a retry hint", async () => {
+	const { attempts, error } = await post(() =>
+		Response.json(
+			{ error: { message: "Max parallel request limit reached", type: "rate_limit_error" } },
+			{ status: 429, headers: { rate_limit_type: "max_parallel_requests", "retry-after": "18000" } },
+		),
+	);
+	expect(attempts).toBe(1);
+	expect(error).toBeInstanceOf(OpenAIHttpError);
+	expect((error as Error).message).toContain("rate_limit_type: max_parallel_requests");
+	expect(formatErrorMessageWithRetryAfter(error)).not.toContain("retry-after-ms=");
+	expect(
+		getRetryAfterMsFromHeaders(new Headers({ rate_limit_type: "max_parallel_requests", "retry-after": "18000" })),
+	).toBeUndefined();
+	expect(getRetryAfterMsFromHeaders(new Headers({ "retry-after": "18000" }))).toBe(18_000_000);
 });
 
 test("retries a generic 429 without the admission marker", async () => {

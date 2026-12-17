@@ -549,6 +549,30 @@ describe("AgentSession retry delay cap", () => {
 			delay: 30_000,
 		},
 		{
+			name: "the 5s concurrency backoff for a LiteLLM max_parallel_requests 429 despite a window-sized retry-after-ms",
+			error: () =>
+				"429 Rate limit exceeded for api_key: abc. Limit type: max_parallel_requests. Current limit: 4, Remaining: 0. Limit resets at: 2026-12-17 06:40:00 UTC retry-after-ms=18000000",
+			settings: {
+				"retry.baseDelayMs": 5,
+				"retry.maxDelayMs": 300_000,
+				"retry.maxRetries": 1,
+				"retry.modelFallback": false,
+			},
+			delay: 5_000,
+		},
+		{
+			name: "the 5s concurrency backoff for a LiteLLM max_parallel_requests 429 despite a 60s retry-after-ms",
+			error: () =>
+				"429 Rate limit exceeded for api_key: abc. Limit type: max_parallel_requests. Current limit: 4, Remaining: 0. Limit resets at: 2026-12-17 06:40:00 UTC retry-after-ms=60000",
+			settings: {
+				"retry.baseDelayMs": 5,
+				"retry.maxDelayMs": 300_000,
+				"retry.maxRetries": 1,
+				"retry.modelFallback": false,
+			},
+			delay: 5_000,
+		},
+		{
 			name: "the 45-75s backoff for a hintless Google MODEL_CAPACITY_EXHAUSTED 429",
 			error: () =>
 				`429 ${JSON.stringify({

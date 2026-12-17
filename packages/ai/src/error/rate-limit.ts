@@ -1,5 +1,6 @@
 import { asRecord } from "@oh-my-pi/pi-utils";
 import { extractRetryHint } from "@oh-my-pi/pi-utils/fetch-retry";
+import { isConcurrencyAdmissionText } from "../utils/concurrency-admission";
 
 /**
  * Rate limit reason classification and backoff calculation utilities.
@@ -307,7 +308,7 @@ export function parseRateLimitReason(errorMessage: string): RateLimitReason {
 		return "RATE_LIMIT_EXCEEDED";
 	}
 
-	if (CONCURRENT_LIMIT_PATTERN.test(errorMessage)) {
+	if (CONCURRENT_LIMIT_PATTERN.test(errorMessage) || isConcurrencyAdmissionText(errorMessage)) {
 		return "CONCURRENT_LIMIT";
 	}
 

@@ -174,6 +174,32 @@ describe("retryTransientCompletion", () => {
 		else expect(outcome.stopReason).toBe("stop");
 	});
 
+	it.each([
+		["header marker", { rate_limit_type: "max_parallel_requests", "retry-after": "18000" }, 0],
+		["message marker with suffix", undefined, 18_000_000],
+	] as const)(
+		"uses normal backoff instead of a window-sized hint on a concurrency admission 429 (%s)",
+		async (_label, headers, suffixMs) => {
+			let calls = 0;
+			const waits: { attempt: number; delayMs: number }[] = [];
+			const suffix = suffixMs === 0 ? "" : ` retry-after-ms=${suffixMs}`;
+			const failure = message({
+				stopReason: "error",
+				errorStatus: 429,
+				errorMessage: `429 Rate limit exceeded. Limit type: max_parallel_requests. Current limit: 4, Remaining: 0.${suffix}`,
+			});
+			const outcome = await retryTransientCompletion(async () => (++calls === 1 ? failure : message()), {
+				...fast,
+				maxDelayMs: 1_000,
+				getResponseHeaders: () => headers,
+				onRetry: ({ attempt, delayMs }) => waits.push({ attempt, delayMs }),
+			});
+			expect(calls).toBe(2);
+			expect(waits).toEqual([{ attempt: 1, delayMs: 1 }]);
+			expect(outcome.stopReason).toBe("stop");
+		},
+	);
+
 	it("recovers retry-after from a thrown provider error's own headers", async () => {
 		let calls = 0;
 		const delays: number[] = [];

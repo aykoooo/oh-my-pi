@@ -1,5 +1,6 @@
 import * as AIError from "./error";
 import type { AssistantMessage } from "./types";
+import { isConcurrencyAdmissionText } from "./utils/concurrency-admission";
 import {
 	extractProviderRetryHint,
 	getHeadersFromError,
@@ -220,8 +221,9 @@ export async function retryTransientCompletion(
 			extractedTextHintMs === undefined && suffixHintMs === undefined
 				? undefined
 				: Math.max(extractedTextHintMs ?? 0, suffixHintMs ?? 0);
-		const hintMs =
-			headerHintMs === undefined && textHintMs === undefined
+		const hintMs = isConcurrencyAdmissionText(errorMessage)
+			? undefined
+			: headerHintMs === undefined && textHintMs === undefined
 				? undefined
 				: Math.max(headerHintMs ?? 0, textHintMs ?? 0);
 		// An over-cap hint means "come back much later"; parking a oneshot that

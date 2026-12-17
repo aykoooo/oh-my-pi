@@ -86,6 +86,9 @@ const KIMI_TERMINATED_BARE = '{"error":{"type":"access_terminated_error"}}';
 // Vertex concurrency cap worded as quota: CONCURRENT_LIMIT takes precedence (no rotation).
 const VERTEX_CONCURRENT = "Online prediction concurrent requests quota exceeded";
 const CONCURRENT_REACHED = "concurrent requests limit reached";
+// LiteLLM concurrency-admission 429: a gauge cap, not a window; its Retry-After is the limiter window.
+const LITELLM_MAX_PARALLEL =
+	"429 Rate limit exceeded for api_key: abc. Limit type: max_parallel_requests. Current limit: 4, Remaining: 0. Limit resets at: 2026-12-17 06:40:00 UTC";
 const SUBSCRIPTION_REQUIRED = "A subscription is required for this endpoint";
 const CREDIT_BALANCE_REQUIRED = "A positive credit balance is required";
 const OPAQUE_402_BODIES = [
@@ -182,6 +185,7 @@ describe("parseRateLimitReason", () => {
 		["Too many concurrent invocations", "CONCURRENT_LIMIT"],
 		[VERTEX_CONCURRENT, "CONCURRENT_LIMIT"],
 		[CONCURRENT_REACHED, "CONCURRENT_LIMIT"],
+		[LITELLM_MAX_PARALLEL, "CONCURRENT_LIMIT"],
 		["Service overloaded 529", "MODEL_CAPACITY_EXHAUSTED"],
 		["429 model spending capacity reached, slow down", "MODEL_CAPACITY_EXHAUSTED"],
 		["Internal Server Error (500)", "SERVER_ERROR"],
@@ -227,9 +231,19 @@ describe("parseRateLimitReason", () => {
 		expect<string>(parseRateLimitReason(message)).toBe(reason);
 	});
 
+	it("treats LiteLLM max_parallel_requests as a transient concurrency cap with 5s backoff", () => {
+		expect(parseRateLimitReason(LITELLM_MAX_PARALLEL)).toBe("CONCURRENT_LIMIT");
+		expect(calculateRateLimitBackoffMs("CONCURRENT_LIMIT")).toBe(5_000);
+		const classified = classify(http(LITELLM_MAX_PARALLEL, 429));
+		expect(is(classified, Flag.Transient)).toBe(true);
+		expect(is(classified, Flag.UsageLimit)).toBe(false);
+		expect(isUsageLimitOutcome(429, LITELLM_MAX_PARALLEL)).toBe(false);
+	});
+
 	it("does not classify bare concurrency feature rejections or usage-credit diagnostics as caps", () => {
 		// A deterministic rejection must surface as a hard error, not be retried as a concurrency cap.
 		expect(parseRateLimitReason("Concurrent invocation is not supported")).not.toBe("CONCURRENT_LIMIT");
+		expect(parseRateLimitReason("400 max_parallel_requests must be an integer")).not.toBe("CONCURRENT_LIMIT");
 		expect(parseRateLimitReason("Only one concurrent request is supported")).not.toBe("CONCURRENT_LIMIT");
 		expect(is(classify("Concurrent invocation is not supported"), Flag.Transient)).toBe(false);
 		expect(parseRateLimitReason("500 Failed to fetch usage credits from billing service")).not.toBe(

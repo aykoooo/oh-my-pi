@@ -27,6 +27,11 @@ import { OpenAIHttpError } from "../error";
 export { OpenAIHttpError };
 
 import type { FetchImpl } from "../types";
+import {
+	formatConcurrencyAdmissionNotice,
+	isConcurrencyAdmissionHeaderValue,
+	isConcurrencyAdmissionText,
+} from "./concurrency-admission";
 import type { CapturedHttpErrorResponse } from "./http-inspector";
 import { getShouldRetryFromHeaders, getZeroRateLimitHeader } from "./retry-after";
 
@@ -45,7 +50,8 @@ const MAX_DETAIL_CHARS = 4096;
 /**
  * LiteLLM (and compatible proxies) shed over-concurrency requests *before* the
  * upstream call with an immediate HTTP 429 marked `rate_limit_type:
- * max_parallel_requests` — as a response header and/or a structured body field.
+ * max_parallel_requests` — as a response header, structured body field, or
+ * prose `Limit type: max_parallel_requests` in `error.message`.
  * This is an admission failure, not an upstream rate/quota limit: the request
  * never reached a model. Retrying it inside the transport (honoring the proxy's
  * `Retry-After`, up to {@link DEFAULT_MAX_ATTEMPTS} times) duplicates — worse,
@@ -55,16 +61,10 @@ const MAX_DETAIL_CHARS = 4096;
  * surface it on the first attempt so session recovery runs promptly. Genuine
  * RPM/quota 429s carry no such marker and keep honoring `Retry-After`.
  */
-const CONCURRENCY_ADMISSION_LIMITER = "max_parallel_requests";
-
-/** Body form of the marker: `"rate_limit_type": "max_parallel_requests"` (top level or under `error`). */
-const CONCURRENCY_ADMISSION_BODY_PATTERN = /"rate_limit_type"\s*:\s*"max_parallel_requests"/;
-
 /** `true` for a proxy concurrency-admission 429 that must bypass transport-level retry. */
 function isConcurrencyAdmissionRejection(response: Response, bodyText: string): boolean {
 	return (
-		response.headers.get("rate_limit_type")?.trim() === CONCURRENCY_ADMISSION_LIMITER ||
-		CONCURRENCY_ADMISSION_BODY_PATTERN.test(bodyText)
+		isConcurrencyAdmissionHeaderValue(response.headers.get("rate_limit_type")) || isConcurrencyAdmissionText(bodyText)
 	);
 }
 
@@ -258,5 +258,13 @@ export async function captureOpenAIHttpError(response: Response): Promise<AIErro
 	// retry/rotation classifiers and the user both see it (#19300).
 	const zeroLimitHeader = response.status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
 	if (zeroLimitHeader) message += ` ${AIError.formatZeroAllowanceNotice(zeroLimitHeader)}`;
+	// Carry the concurrency-admission marker into the text so persisted turns
+	// classify it as CONCURRENT_LIMIT and drop the gateway's window-sized
+	// Retry-After without relying on LiteLLM's localizable prose.
+	const concurrencyAdmission =
+		response.status === 429 &&
+		(isConcurrencyAdmissionHeaderValue(response.headers.get("rate_limit_type")) ||
+			isConcurrencyAdmissionText(sanitizedBodyText));
+	if (concurrencyAdmission) message += ` ${formatConcurrencyAdmissionNotice()}`;
 	return new AIError.OpenAIHttpError(message, captured, code);
 }
